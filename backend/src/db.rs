@@ -16,12 +16,18 @@ pub async fn create_pool() -> Result<SqlitePool, sqlx::Error> {
 
 pub async fn run_migrations(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     // Read and execute migrations manually since we're not using sqlx-cli's migrate macro
-    let migration_sql = include_str!("../migrations/001_create_users.sql");
+    let migrations = vec![
+        include_str!("../migrations/001_create_users.sql"),
+        include_str!("../migrations/002_create_assignments.sql"),
+    ];
 
-    sqlx::query(migration_sql)
-        .execute(pool)
-        .await?;
+    for (idx, migration_sql) in migrations.iter().enumerate() {
+        sqlx::query(migration_sql)
+            .execute(pool)
+            .await?;
+        tracing::debug!("Migration {} completed", idx + 1);
+    }
 
-    tracing::info!("Database migrations completed successfully");
+    tracing::info!("All database migrations completed successfully");
     Ok(())
 }

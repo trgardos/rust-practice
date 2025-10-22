@@ -1,14 +1,15 @@
 mod auth;
 mod db;
+mod middleware;
 mod models;
 
 use axum::{
-    extract::{Form, Query, State},
+    extract::{Form, Path, Query, State},
+    middleware as axum_middleware,
     response::{Html, IntoResponse, Redirect},
-    routing::{get, post},
-    Json, Router,
+    routing::{get, post, put},
+    Extension, Json, Router,
 };
-use serde::Deserialize;
 use sqlx::SqlitePool;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -16,7 +17,10 @@ use tera::Tera;
 use tower_http::services::ServeDir;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
-use models::{AuthResponse, LoginRequest, RegisterRequest, UserInfo};
+use models::{
+    Assignment, AuthResponse, Claims, CreateAssignmentRequest, LoginRequest, RegisterRequest,
+    UpdateAssignmentRequest,
+};
 
 // Application state
 #[derive(Clone)]
@@ -67,6 +71,19 @@ async fn main() {
     let state = AppState { templates, db };
 
     // Build router
+    // Protected routes for instructors only
+    let instructor_routes = Router::new()
+        .route("/api/assignments", post(create_assignment))
+        .route("/api/assignments/:id", put(update_assignment).delete(delete_assignment))
+        .layer(axum_middleware::from_fn_with_state(
+            state.clone(),
+            middleware::instructor_only,
+        ))
+        .layer(axum_middleware::from_fn_with_state(
+            state.clone(),
+            middleware::auth_middleware,
+        ));
+
     let app = Router::new()
         .route("/", get(index))
         .route("/health", get(health_check))
@@ -74,6 +91,12 @@ async fn main() {
         .route("/login", get(login_page).post(login))
         .route("/api/auth/register", post(api_register))
         .route("/api/auth/login", post(api_login))
+        // Public assignment viewing
+        .route("/assignments", get(assignments_page))
+        .route("/api/assignments", get(list_assignments))
+        .route("/api/assignments/:id", get(get_assignment))
+        // Merge instructor-only routes
+        .merge(instructor_routes)
         .nest_service("/static", ServeDir::new("static"))
         .with_state(state);
 
@@ -417,4 +440,292 @@ async fn api_login(
         }),
     )
         .into_response()
+}
+
+// ========== Assignment Handlers ==========
+
+// List all assignments (public)
+async fn list_assignments(State(state): State<AppState>) -> impl IntoResponse {
+    let assignments = sqlx::query_as::<_, Assignment>(
+        "SELECT * FROM assignments ORDER BY chapter ASC, order_index ASC",
+    )
+    .fetch_all(&state.db)
+    .await;
+
+    match assignments {
+        Ok(assignments) => Json(assignments).into_response(),
+        Err(e) => {
+            tracing::error!("Database error: {}", e);
+            (
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error": "Failed to fetch assignments"})),
+            )
+                .into_response()
+        }
+    }
+}
+
+// Get single assignment by ID (public)
+async fn get_assignment(State(state): State<AppState>, Path(id): Path<i64>) -> impl IntoResponse {
+    let assignment = sqlx::query_as::<_, Assignment>("SELECT * FROM assignments WHERE id = ?")
+        .bind(id)
+        .fetch_one(&state.db)
+        .await;
+
+    match assignment {
+        Ok(assignment) => Json(assignment).into_response(),
+        Err(_) => (
+            axum::http::StatusCode::NOT_FOUND,
+            Json(serde_json::json!({"error": "Assignment not found"})),
+        )
+            .into_response(),
+    }
+}
+
+// Create new assignment (instructor only)
+async fn create_assignment(
+    State(state): State<AppState>,
+    Extension(claims): Extension<Claims>,
+    Json(req): Json<CreateAssignmentRequest>,
+) -> impl IntoResponse {
+    // Validate input
+    if req.title.is_empty() || req.description.is_empty() {
+        return (
+            axum::http::StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({"error": "Title and description are required"})),
+        )
+            .into_response();
+    }
+
+    if !["beginner", "intermediate", "advanced"].contains(&req.difficulty.as_str()) {
+        return (
+            axum::http::StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({"error": "Invalid difficulty level"})),
+        )
+            .into_response();
+    }
+
+    let user_id: i64 = claims.sub.parse().unwrap_or(0);
+    let order_index = req.order_index.unwrap_or(0);
+
+    let result = sqlx::query(
+        "INSERT INTO assignments (title, description, chapter, difficulty, starter_code, solution_template, test_cases, hints, order_index, created_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    )
+    .bind(&req.title)
+    .bind(&req.description)
+    .bind(req.chapter)
+    .bind(&req.difficulty)
+    .bind(&req.starter_code)
+    .bind(&req.solution_template)
+    .bind(&req.test_cases)
+    .bind(&req.hints)
+    .bind(order_index)
+    .bind(user_id)
+    .execute(&state.db)
+    .await;
+
+    match result {
+        Ok(result) => {
+            let assignment_id = result.last_insert_rowid();
+            tracing::info!("Assignment created with ID: {}", assignment_id);
+
+            // Fetch the created assignment
+            let assignment = sqlx::query_as::<_, Assignment>(
+                "SELECT * FROM assignments WHERE id = ?",
+            )
+            .bind(assignment_id)
+            .fetch_one(&state.db)
+            .await
+            .unwrap();
+
+            (axum::http::StatusCode::CREATED, Json(assignment)).into_response()
+        }
+        Err(e) => {
+            tracing::error!("Database error: {}", e);
+            (
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error": "Failed to create assignment"})),
+            )
+                .into_response()
+        }
+    }
+}
+
+// Update assignment (instructor only)
+async fn update_assignment(
+    State(state): State<AppState>,
+    Extension(_claims): Extension<Claims>,
+    Path(id): Path<i64>,
+    Json(req): Json<UpdateAssignmentRequest>,
+) -> impl IntoResponse {
+    // Check if assignment exists
+    let existing = sqlx::query_as::<_, Assignment>("SELECT * FROM assignments WHERE id = ?")
+        .bind(id)
+        .fetch_one(&state.db)
+        .await;
+
+    if existing.is_err() {
+        return (
+            axum::http::StatusCode::NOT_FOUND,
+            Json(serde_json::json!({"error": "Assignment not found"})),
+        )
+            .into_response();
+    }
+
+    let mut existing = existing.unwrap();
+
+    // Update fields if provided
+    if let Some(title) = req.title {
+        existing.title = title;
+    }
+    if let Some(description) = req.description {
+        existing.description = description;
+    }
+    if let Some(chapter) = req.chapter {
+        existing.chapter = chapter;
+    }
+    if let Some(difficulty) = req.difficulty {
+        if !["beginner", "intermediate", "advanced"].contains(&difficulty.as_str()) {
+            return (
+                axum::http::StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({"error": "Invalid difficulty level"})),
+            )
+                .into_response();
+        }
+        existing.difficulty = difficulty;
+    }
+    if req.starter_code.is_some() {
+        existing.starter_code = req.starter_code;
+    }
+    if req.solution_template.is_some() {
+        existing.solution_template = req.solution_template;
+    }
+    if req.test_cases.is_some() {
+        existing.test_cases = req.test_cases;
+    }
+    if req.hints.is_some() {
+        existing.hints = req.hints;
+    }
+    if let Some(order_index) = req.order_index {
+        existing.order_index = order_index;
+    }
+
+    let result = sqlx::query(
+        "UPDATE assignments
+         SET title = ?, description = ?, chapter = ?, difficulty = ?,
+             starter_code = ?, solution_template = ?, test_cases = ?, hints = ?,
+             order_index = ?, updated_at = CURRENT_TIMESTAMP
+         WHERE id = ?"
+    )
+    .bind(&existing.title)
+    .bind(&existing.description)
+    .bind(existing.chapter)
+    .bind(&existing.difficulty)
+    .bind(&existing.starter_code)
+    .bind(&existing.solution_template)
+    .bind(&existing.test_cases)
+    .bind(&existing.hints)
+    .bind(existing.order_index)
+    .bind(id)
+    .execute(&state.db)
+    .await;
+
+    match result {
+        Ok(_) => {
+            // Fetch updated assignment
+            let assignment = sqlx::query_as::<_, Assignment>(
+                "SELECT * FROM assignments WHERE id = ?",
+            )
+            .bind(id)
+            .fetch_one(&state.db)
+            .await
+            .unwrap();
+
+            Json(assignment).into_response()
+        }
+        Err(e) => {
+            tracing::error!("Database error: {}", e);
+            (
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error": "Failed to update assignment"})),
+            )
+                .into_response()
+        }
+    }
+}
+
+// Delete assignment (instructor only)
+async fn delete_assignment(
+    State(state): State<AppState>,
+    Extension(_claims): Extension<Claims>,
+    Path(id): Path<i64>,
+) -> impl IntoResponse {
+    let result = sqlx::query("DELETE FROM assignments WHERE id = ?")
+        .bind(id)
+        .execute(&state.db)
+        .await;
+
+    match result {
+        Ok(result) => {
+            if result.rows_affected() == 0 {
+                (
+                    axum::http::StatusCode::NOT_FOUND,
+                    Json(serde_json::json!({"error": "Assignment not found"})),
+                )
+                    .into_response()
+            } else {
+                tracing::info!("Assignment {} deleted", id);
+                (
+                    axum::http::StatusCode::OK,
+                    Json(serde_json::json!({"message": "Assignment deleted successfully"})),
+                )
+                    .into_response()
+            }
+        }
+        Err(e) => {
+            tracing::error!("Database error: {}", e);
+            (
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error": "Failed to delete assignment"})),
+            )
+                .into_response()
+        }
+    }
+}
+
+// Assignment list page (HTML)
+async fn assignments_page(State(state): State<AppState>) -> impl IntoResponse {
+    let mut context = tera::Context::new();
+    context.insert("title", "Assignments - Rust Learning Platform");
+    context.insert("page", "assignments");
+
+    // Fetch all assignments grouped by chapter
+    let assignments_result = sqlx::query_as::<_, Assignment>(
+        "SELECT * FROM assignments ORDER BY chapter ASC, order_index ASC",
+    )
+    .fetch_all(&state.db)
+    .await;
+
+    match assignments_result {
+        Ok(assignments) => {
+            context.insert("assignments", &assignments);
+        }
+        Err(e) => {
+            tracing::error!("Failed to fetch assignments: {}", e);
+            context.insert("error", "Failed to load assignments");
+        }
+    }
+
+    match state.templates.render("assignments.html", &context) {
+        Ok(html) => Html(html).into_response(),
+        Err(e) => {
+            tracing::error!("Template error: {}", e);
+            (
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                format!("Template error: {}", e),
+            )
+                .into_response()
+        }
+    }
 }

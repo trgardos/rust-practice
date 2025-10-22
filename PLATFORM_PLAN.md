@@ -182,9 +182,29 @@ CREATE TABLE progress (
 ---
 
 ### Stage 7: Content Creation & Rust Book Alignment
-**Goal**: Populate platform with assignments aligned to Rust Book chapters
+**Goal**: Populate platform with assignments aligned to Rust Book chapters, with AI-powered content generation
 
 **Tasks**:
+
+**Part A: Anthropic API Integration for Content Generation**
+- Add `reqwest` and `serde` dependencies for HTTP client
+- Create API client module for Anthropic's API
+- Store API key in environment variables (`.env` file)
+- Build instructor UI for AI-assisted question generation:
+  - Form to specify: chapter, difficulty, topic/concept
+  - "Generate Assignment" button that calls Claude API
+  - Preview generated content (title, description, starter code, test cases)
+  - Edit and save functionality before publishing
+- Implement prompt engineering for quality question generation:
+  - Request format: 10-20 line code challenges
+  - Include clear instructions, expected output
+  - Generate appropriate difficulty based on chapter
+  - Provide starter code templates when appropriate
+- Add model selection (Claude 3.5 Sonnet, Claude 3 Opus, etc.)
+- Rate limiting and error handling for API calls
+- Save generation history and allow regeneration with different prompts
+
+**Part B: Manual Content Creation & Seed Data**
 - Create seed data for assignments covering:
   - Ch 1-3: Variables, functions, basic types
   - Ch 4: Ownership and borrowing
@@ -197,7 +217,37 @@ CREATE TABLE progress (
 - Include starter code and hints
 - Test all assignments in Playground
 
-**Deliverable**: 20-30 assignments ready for student use
+**Part C: Content Management Features**
+- Bulk generation: Generate multiple assignments for a chapter at once
+- Template system: Save common prompt patterns for reuse
+- Version control: Track edits to AI-generated content
+- Quality review: Mark assignments as "reviewed" vs "draft"
+
+**Technology Stack**:
+- HTTP Client: `reqwest` with async support
+- API: Anthropic Messages API (https://api.anthropic.com/v1/messages)
+- Models: Claude 3.5 Sonnet (default), Claude 3 Opus (for complex topics)
+- Environment: `dotenvy` for `.env` file support
+
+**Example API Integration**:
+```rust
+// Prompt template for generating assignments
+let prompt = format!(
+    "Generate a Rust coding challenge for Chapter {}: {}.
+    The solution should be 10-20 lines of code.
+    Difficulty: {}.
+    Format as JSON with: title, description, starter_code, expected_output, hints.",
+    chapter, topic, difficulty
+);
+```
+
+**Security Considerations**:
+- API key stored in `.env`, never committed to git
+- Only instructors can access generation endpoints
+- Validate and sanitize AI-generated code before saving
+- Set reasonable rate limits to control API costs
+
+**Deliverable**: 20-30 manually curated assignments + AI-powered generation tool for creating unlimited additional content
 
 ---
 

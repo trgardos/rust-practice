@@ -107,4 +107,17 @@ The platform will integrate with Rust Playground in two ways:
 
 ## Instructor Experience Flow
 
-1. Login with instructor role → 2. Access instructor dashboard → 3. View student list and progress → 4. Create/edit assignments → 5. Review student submissions → 6. Monitor completion statistics
+1. Login with instructor role → 2. Access instructor dashboard → 3. View student list and progress → 4. Create/edit assignments (manual or AI-generated via Anthropic API) → 5. Review student submissions → 6. Monitor completion statistics
+
+## AI-Powered Content Generation (Stage 7)
+
+The platform integrates with Anthropic's API to allow instructors to generate coding challenges:
+- **API**: Anthropic Messages API (`https://api.anthropic.com/v1/messages`)
+- **Models**: Claude 3.5 Sonnet (default), Claude 3 Opus for complex topics
+- **Setup**: Store `ANTHROPIC_API_KEY` in `.env` file
+- **Features**:
+  - Generate assignments by specifying chapter, difficulty, and topic
+  - Preview and edit AI-generated content before publishing
+  - Bulk generation for multiple assignments
+  - Template system for common prompt patterns
+- **Security**: API key never committed, instructor-only access, rate limiting enabled
