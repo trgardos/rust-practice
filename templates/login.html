@@ -27,7 +27,10 @@
         </div>
         {% endif %}
 
-        <form method="POST" action="/login" class="space-y-4">
+        <!-- Error message container (for JavaScript errors) -->
+        <div id="login-error" class="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded mb-4 hidden"></div>
+
+        <form id="login-form" class="space-y-4">
             <!-- Email -->
             <div>
                 <label for="email" class="block text-sm font-medium text-gray-700 mb-1">
@@ -61,11 +64,65 @@
             <!-- Submit Button -->
             <button
                 type="submit"
+                id="login-button"
                 class="w-full bg-orange-600 text-white py-3 rounded-lg font-semibold hover:bg-orange-700 transition shadow-lg"
             >
                 Sign In
             </button>
         </form>
+
+        <script>
+            document.getElementById('login-form').addEventListener('submit', async function(e) {
+                e.preventDefault();
+
+                const email = document.getElementById('email').value;
+                const password = document.getElementById('password').value;
+                const button = document.getElementById('login-button');
+                const errorDiv = document.getElementById('login-error');
+
+                // Disable button and show loading
+                button.disabled = true;
+                button.textContent = 'Signing in...';
+                errorDiv.classList.add('hidden');
+
+                try {
+                    const response = await fetch('/api/auth/login', {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                        },
+                        body: JSON.stringify({ email, password })
+                    });
+
+                    if (response.ok) {
+                        const data = await response.json();
+
+                        // Store token and user info in localStorage
+                        localStorage.setItem('auth_token', data.token);
+                        localStorage.setItem('user', JSON.stringify(data.user));
+
+                        // Redirect based on role
+                        if (data.user.role === 'instructor') {
+                            window.location.href = '/instructor/dashboard';
+                        } else {
+                            window.location.href = '/dashboard';
+                        }
+                    } else {
+                        const error = await response.json();
+                        errorDiv.textContent = error.error || 'Invalid email or password';
+                        errorDiv.classList.remove('hidden');
+                        button.disabled = false;
+                        button.textContent = 'Sign In';
+                    }
+                } catch (error) {
+                    console.error('Login error:', error);
+                    errorDiv.textContent = 'An error occurred. Please try again.';
+                    errorDiv.classList.remove('hidden');
+                    button.disabled = false;
+                    button.textContent = 'Sign In';
+                }
+            });
+        </script>
 
         <!-- Register Link -->
         <p class="text-center text-gray-600 mt-6">

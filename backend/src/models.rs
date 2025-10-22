@@ -32,7 +32,7 @@ pub struct AuthResponse {
     pub user: UserInfo,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct UserInfo {
     pub id: i64,
     pub email: String,
@@ -143,4 +143,30 @@ pub struct UpdateProgressRequest {
 pub struct ProgressWithAssignment {
     pub assignment: Assignment,
     pub progress: Option<Progress>,
+}
+
+// Instructor dashboard models
+#[derive(Debug, Clone, Serialize)]
+pub struct StudentWithProgress {
+    pub user: UserInfo,
+    pub total_assignments: i64,
+    pub completed: i64,
+    pub in_progress: i64,
+    pub last_activity: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct StudentDetail {
+    pub user: UserInfo,
+    pub progress: Vec<ProgressWithAssignment>,
+    pub submissions: Vec<Submission>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct InstructorStats {
+    pub total_students: i64,
+    pub total_assignments: i64,
+    pub total_submissions: i64,
+    pub average_completion_rate: f64,
+    pub active_students_week: i64,
 }

@@ -28,11 +28,19 @@
                 <div class="flex items-center space-x-4">
                     <a href="/" class="text-2xl font-bold">🦀 Rust Learning</a>
                 </div>
-                <div class="flex items-center space-x-6">
+                <div class="flex items-center space-x-6" id="nav-links">
                     <a href="/" class="hover:text-orange-200 transition">Home</a>
                     <a href="/assignments" class="hover:text-orange-200 transition">Assignments</a>
-                    <a href="/login" class="hover:text-orange-200 transition">Login</a>
-                    <a href="/register" class="bg-white text-orange-600 px-4 py-2 rounded-lg hover:bg-orange-50 transition font-medium">Register</a>
+
+                    <!-- Links for logged-out users -->
+                    <a href="/login" class="nav-logged-out hover:text-orange-200 transition">Login</a>
+                    <a href="/register" class="nav-logged-out bg-white text-orange-600 px-4 py-2 rounded-lg hover:bg-orange-50 transition font-medium">Register</a>
+
+                    <!-- Links for logged-in users -->
+                    <a href="/dashboard" class="nav-logged-in hidden hover:text-orange-200 transition">Dashboard</a>
+                    <a href="/instructor/dashboard" class="nav-instructor hidden hover:text-orange-200 transition">Instructor</a>
+                    <span class="nav-logged-in hidden text-orange-200" id="nav-username"></span>
+                    <button onclick="logout()" class="nav-logged-in hidden bg-white text-orange-600 px-4 py-2 rounded-lg hover:bg-orange-50 transition font-medium">Logout</button>
                 </div>
             </div>
         </div>
@@ -52,5 +60,71 @@
 
     <!-- Custom scripts -->
     <script src="/static/js/main.js"></script>
+
+    <!-- Authentication state management -->
+    <script>
+        // Update navigation based on authentication state
+        function updateNav() {
+            const token = localStorage.getItem('auth_token');
+            const userStr = localStorage.getItem('user');
+
+            if (token && userStr) {
+                try {
+                    const user = JSON.parse(userStr);
+
+                    // Hide logged-out links
+                    document.querySelectorAll('.nav-logged-out').forEach(el => {
+                        el.classList.add('hidden');
+                    });
+
+                    // Show logged-in links
+                    document.querySelectorAll('.nav-logged-in').forEach(el => {
+                        el.classList.remove('hidden');
+                    });
+
+                    // Show instructor link only for instructors
+                    if (user.role === 'instructor') {
+                        document.querySelectorAll('.nav-instructor').forEach(el => {
+                            el.classList.remove('hidden');
+                        });
+                    }
+
+                    // Show username
+                    const usernameEl = document.getElementById('nav-username');
+                    if (usernameEl) {
+                        usernameEl.textContent = `👋 ${user.username}`;
+                    }
+                } catch (e) {
+                    console.error('Error parsing user data:', e);
+                    localStorage.removeItem('auth_token');
+                    localStorage.removeItem('user');
+                }
+            } else {
+                // Show logged-out links
+                document.querySelectorAll('.nav-logged-out').forEach(el => {
+                    el.classList.remove('hidden');
+                });
+
+                // Hide logged-in links
+                document.querySelectorAll('.nav-logged-in').forEach(el => {
+                    el.classList.add('hidden');
+                });
+
+                document.querySelectorAll('.nav-instructor').forEach(el => {
+                    el.classList.add('hidden');
+                });
+            }
+        }
+
+        // Logout function
+        function logout() {
+            localStorage.removeItem('auth_token');
+            localStorage.removeItem('user');
+            window.location.href = '/';
+        }
+
+        // Update nav on page load
+        window.addEventListener('DOMContentLoaded', updateNav);
+    </script>
 </body>
 </html>

@@ -1,0 +1,346 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="max-w-7xl mx-auto">
+    <div class="mb-8">
+        <h1 class="text-4xl font-bold text-gray-900 mb-2">👨‍🏫 Instructor Dashboard</h1>
+        <p class="text-gray-600">Monitor student progress and activity</p>
+    </div>
+
+    <!-- Overall Statistics -->
+    <div id="stats-overview" class="grid md:grid-cols-5 gap-4 mb-8">
+        <!-- Stats will be loaded via JavaScript -->
+        <div class="text-center py-8 col-span-5">
+            <div class="inline-block animate-spin rounded-full h-12 w-12 border-b-2 border-orange-600"></div>
+            <p class="text-gray-600 mt-4">Loading statistics...</p>
+        </div>
+    </div>
+
+    <!-- Tab Navigation -->
+    <div class="bg-white rounded-lg shadow-md mb-6">
+        <div class="border-b border-gray-200">
+            <nav class="flex -mb-px">
+                <button id="tab-students" class="tab-button active px-6 py-4 text-sm font-medium border-b-2 border-orange-600 text-orange-600">
+                    Students
+                </button>
+                <button id="tab-submissions" class="tab-button px-6 py-4 text-sm font-medium border-b-2 border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300">
+                    Recent Submissions
+                </button>
+            </nav>
+        </div>
+
+        <!-- Students Tab Content -->
+        <div id="content-students" class="tab-content p-6">
+            <h2 class="text-2xl font-bold text-gray-900 mb-4">Student Progress</h2>
+            <div id="students-list">
+                <div class="text-center py-8">
+                    <div class="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-orange-600"></div>
+                    <p class="text-gray-600 mt-2">Loading students...</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Submissions Tab Content -->
+        <div id="content-submissions" class="tab-content hidden p-6">
+            <h2 class="text-2xl font-bold text-gray-900 mb-4">Recent Submissions</h2>
+            <div id="submissions-list">
+                <div class="text-center py-8">
+                    <div class="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-orange-600"></div>
+                    <p class="text-gray-600 mt-2">Loading submissions...</p>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    // Check authentication on page load
+    (function checkAuth() {
+        const token = localStorage.getItem('auth_token');
+        const userStr = localStorage.getItem('user');
+
+        if (!token || !userStr) {
+            // Not logged in, redirect to login
+            window.location.href = '/login';
+            return;
+        }
+
+        try {
+            const user = JSON.parse(userStr);
+            if (user.role !== 'instructor') {
+                // Not an instructor, redirect to student dashboard
+                alert('Access denied. Instructor role required.');
+                window.location.href = '/dashboard';
+                return;
+            }
+        } catch (e) {
+            console.error('Error parsing user data:', e);
+            window.location.href = '/login';
+            return;
+        }
+    })();
+
+    let studentsData = [];
+    let submissionsData = [];
+
+    // Tab switching
+    document.querySelectorAll('.tab-button').forEach(button => {
+        button.addEventListener('click', function() {
+            const tabId = this.id.replace('tab-', '');
+
+            // Update button states
+            document.querySelectorAll('.tab-button').forEach(b => {
+                b.classList.remove('active', 'border-orange-600', 'text-orange-600');
+                b.classList.add('border-transparent', 'text-gray-500');
+            });
+            this.classList.add('active', 'border-orange-600', 'text-orange-600');
+            this.classList.remove('border-transparent', 'text-gray-500');
+
+            // Update content visibility
+            document.querySelectorAll('.tab-content').forEach(content => {
+                content.classList.add('hidden');
+            });
+            document.getElementById(`content-${tabId}`).classList.remove('hidden');
+
+            // Load data if not already loaded
+            if (tabId === 'submissions' && submissionsData.length === 0) {
+                loadSubmissions();
+            }
+        });
+    });
+
+    // Load statistics
+    async function loadStats() {
+        try {
+            const token = localStorage.getItem('auth_token');
+            const response = await fetch('/api/instructor/stats', {
+                headers: { 'Authorization': `Bearer ${token}` }
+            });
+
+            if (!response.ok) throw new Error('Failed to load stats');
+
+            const stats = await response.json();
+            displayStats(stats);
+        } catch (error) {
+            console.error('Error loading stats:', error);
+            document.getElementById('stats-overview').innerHTML = `
+                <div class="col-span-5 bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded">
+                    Failed to load statistics
+                </div>
+            `;
+        }
+    }
+
+    function displayStats(stats) {
+        document.getElementById('stats-overview').innerHTML = `
+            <div class="bg-white rounded-lg shadow-md p-6 text-center">
+                <div class="text-4xl font-bold text-blue-600">${stats.total_students}</div>
+                <div class="text-gray-600 text-sm mt-1">Total Students</div>
+            </div>
+            <div class="bg-white rounded-lg shadow-md p-6 text-center">
+                <div class="text-4xl font-bold text-purple-600">${stats.total_assignments}</div>
+                <div class="text-gray-600 text-sm mt-1">Assignments</div>
+            </div>
+            <div class="bg-white rounded-lg shadow-md p-6 text-center">
+                <div class="text-4xl font-bold text-green-600">${stats.total_submissions}</div>
+                <div class="text-gray-600 text-sm mt-1">Total Submissions</div>
+            </div>
+            <div class="bg-white rounded-lg shadow-md p-6 text-center">
+                <div class="text-4xl font-bold text-orange-600">${stats.average_completion_rate.toFixed(1)}%</div>
+                <div class="text-gray-600 text-sm mt-1">Completion Rate</div>
+            </div>
+            <div class="bg-white rounded-lg shadow-md p-6 text-center">
+                <div class="text-4xl font-bold text-indigo-600">${stats.active_students_week}</div>
+                <div class="text-gray-600 text-sm mt-1">Active (7 days)</div>
+            </div>
+        `;
+    }
+
+    // Load students
+    async function loadStudents() {
+        try {
+            const token = localStorage.getItem('auth_token');
+            const response = await fetch('/api/instructor/students', {
+                headers: { 'Authorization': `Bearer ${token}` }
+            });
+
+            if (!response.ok) throw new Error('Failed to load students');
+
+            studentsData = await response.json();
+            displayStudents();
+        } catch (error) {
+            console.error('Error loading students:', error);
+            document.getElementById('students-list').innerHTML = `
+                <div class="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded">
+                    Failed to load students
+                </div>
+            `;
+        }
+    }
+
+    function displayStudents() {
+        if (studentsData.length === 0) {
+            document.getElementById('students-list').innerHTML = `
+                <div class="text-center py-8 text-gray-500">
+                    No students registered yet
+                </div>
+            `;
+            return;
+        }
+
+        const html = `
+            <div class="overflow-x-auto">
+                <table class="min-w-full divide-y divide-gray-200">
+                    <thead class="bg-gray-50">
+                        <tr>
+                            <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Student</th>
+                            <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Email</th>
+                            <th class="px-6 py-3 text-center text-xs font-medium text-gray-500 uppercase">Progress</th>
+                            <th class="px-6 py-3 text-center text-xs font-medium text-gray-500 uppercase">Completed</th>
+                            <th class="px-6 py-3 text-center text-xs font-medium text-gray-500 uppercase">In Progress</th>
+                            <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Last Activity</th>
+                            <th class="px-6 py-3 text-center text-xs font-medium text-gray-500 uppercase">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody class="bg-white divide-y divide-gray-200">
+                        ${studentsData.map(student => {
+                            const completionRate = student.total_assignments > 0
+                                ? ((student.completed / student.total_assignments) * 100).toFixed(0)
+                                : 0;
+                            const lastActivity = student.last_activity
+                                ? new Date(student.last_activity).toLocaleDateString()
+                                : 'Never';
+
+                            return `
+                                <tr class="hover:bg-gray-50">
+                                    <td class="px-6 py-4 whitespace-nowrap">
+                                        <div class="font-medium text-gray-900">${student.user.username}</div>
+                                    </td>
+                                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
+                                        ${student.user.email}
+                                    </td>
+                                    <td class="px-6 py-4 whitespace-nowrap">
+                                        <div class="flex items-center justify-center">
+                                            <div class="w-24 bg-gray-200 rounded-full h-2">
+                                                <div class="bg-green-600 h-2 rounded-full" style="width: ${completionRate}%"></div>
+                                            </div>
+                                            <span class="ml-2 text-sm text-gray-600">${completionRate}%</span>
+                                        </div>
+                                    </td>
+                                    <td class="px-6 py-4 whitespace-nowrap text-center">
+                                        <span class="px-2 inline-flex text-xs leading-5 font-semibold rounded-full bg-green-100 text-green-800">
+                                            ${student.completed}
+                                        </span>
+                                    </td>
+                                    <td class="px-6 py-4 whitespace-nowrap text-center">
+                                        <span class="px-2 inline-flex text-xs leading-5 font-semibold rounded-full bg-yellow-100 text-yellow-800">
+                                            ${student.in_progress}
+                                        </span>
+                                    </td>
+                                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
+                                        ${lastActivity}
+                                    </td>
+                                    <td class="px-6 py-4 whitespace-nowrap text-center text-sm">
+                                        <button onclick="viewStudent(${student.user.id})" class="text-orange-600 hover:text-orange-900 font-medium">
+                                            View Details
+                                        </button>
+                                    </td>
+                                </tr>
+                            `;
+                        }).join('')}
+                    </tbody>
+                </table>
+            </div>
+        `;
+
+        document.getElementById('students-list').innerHTML = html;
+    }
+
+    // Load submissions
+    async function loadSubmissions() {
+        try {
+            const token = localStorage.getItem('auth_token');
+            const response = await fetch('/api/instructor/submissions', {
+                headers: { 'Authorization': `Bearer ${token}` }
+            });
+
+            if (!response.ok) throw new Error('Failed to load submissions');
+
+            submissionsData = await response.json();
+            displaySubmissions();
+        } catch (error) {
+            console.error('Error loading submissions:', error);
+            document.getElementById('submissions-list').innerHTML = `
+                <div class="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded">
+                    Failed to load submissions
+                </div>
+            `;
+        }
+    }
+
+    function displaySubmissions() {
+        if (submissionsData.length === 0) {
+            document.getElementById('submissions-list').innerHTML = `
+                <div class="text-center py-8 text-gray-500">
+                    No submissions yet
+                </div>
+            `;
+            return;
+        }
+
+        const html = `
+            <div class="space-y-4">
+                ${submissionsData.map(submission => {
+                    const statusColor = submission.status === 'completed' ? 'green' :
+                                      submission.status === 'in_progress' ? 'yellow' : 'gray';
+                    const submittedAt = new Date(submission.submitted_at).toLocaleString();
+
+                    return `
+                        <div class="bg-gray-50 rounded-lg p-4 border border-gray-200">
+                            <div class="flex items-start justify-between">
+                                <div class="flex-1">
+                                    <div class="flex items-center gap-3 mb-2">
+                                        <span class="font-medium text-gray-900">User ID: ${submission.user_id}</span>
+                                        <span class="text-gray-500">|</span>
+                                        <span class="text-gray-600">Assignment #${submission.assignment_id}</span>
+                                        <span class="px-2 py-1 rounded text-xs font-semibold bg-${statusColor}-100 text-${statusColor}-800">
+                                            ${submission.status}
+                                        </span>
+                                    </div>
+                                    <div class="text-sm text-gray-500 mb-2">${submittedAt}</div>
+                                    <details class="mt-2">
+                                        <summary class="cursor-pointer text-sm text-orange-600 hover:text-orange-700">
+                                            View Code
+                                        </summary>
+                                        <pre class="mt-2 bg-gray-900 text-gray-100 p-4 rounded overflow-x-auto text-xs"><code>${submission.code}</code></pre>
+                                    </details>
+                                </div>
+                            </div>
+                        </div>
+                    `;
+                }).join('')}
+            </div>
+        `;
+
+        document.getElementById('submissions-list').innerHTML = html;
+    }
+
+    // View individual student (modal or new page - for now just alert)
+    function viewStudent(studentId) {
+        alert(`View detail for student ID: ${studentId}\n\nThis would open a modal or navigate to /instructor/students/${studentId}`);
+        // TODO: Implement student detail view
+    }
+
+    // Load data on page load
+    window.addEventListener('DOMContentLoaded', function() {
+        loadStats();
+        loadStudents();
+    });
+</script>
+
+<style>
+    .tab-button.active {
+        border-bottom-width: 2px;
+    }
+</style>
+{% endblock %}

@@ -19,8 +19,9 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 use models::{
     Assignment, AuthResponse, Claims, CreateAssignmentRequest, CreateSubmissionRequest,
-    LoginRequest, Progress, ProgressWithAssignment, RegisterRequest, Submission,
-    UpdateAssignmentRequest, UpdateProgressRequest,
+    InstructorStats, LoginRequest, Progress, ProgressWithAssignment, RegisterRequest,
+    StudentDetail, StudentWithProgress, Submission, UpdateAssignmentRequest,
+    UpdateProgressRequest, User,
 };
 
 // Application state
@@ -72,10 +73,15 @@ async fn main() {
     let state = AppState { templates, db };
 
     // Build router
-    // Protected routes for instructors only
-    let instructor_routes = Router::new()
+    // Protected routes for instructors only (API endpoints)
+    let instructor_api_routes = Router::new()
         .route("/api/assignments", post(create_assignment))
         .route("/api/assignments/:id", put(update_assignment).delete(delete_assignment))
+        // Instructor analytics API endpoints
+        .route("/api/instructor/students", get(get_all_students_progress))
+        .route("/api/instructor/students/:id", get(get_student_detail))
+        .route("/api/instructor/stats", get(get_instructor_stats))
+        .route("/api/instructor/submissions", get(get_recent_submissions))
         .layer(axum_middleware::from_fn_with_state(
             state.clone(),
             middleware::instructor_only,
@@ -85,12 +91,11 @@ async fn main() {
             middleware::auth_middleware,
         ));
 
-    // Protected routes for authenticated users (students and instructors)
-    let authenticated_routes = Router::new()
+    // Protected routes for authenticated users (students and instructors) - API only
+    let authenticated_api_routes = Router::new()
         .route("/api/assignments/:id/submit", post(submit_assignment))
         .route("/api/assignments/:id/progress", put(update_assignment_progress))
         .route("/api/progress", get(get_user_progress))
-        .route("/dashboard", get(dashboard_page))
         .layer(axum_middleware::from_fn_with_state(
             state.clone(),
             middleware::auth_middleware,
@@ -108,9 +113,12 @@ async fn main() {
         .route("/assignments/:id", get(assignment_detail_page))
         .route("/api/assignments", get(list_assignments))
         .route("/api/assignments/:id", get(get_assignment))
+        // Dashboard HTML pages (public, but JS checks auth)
+        .route("/dashboard", get(dashboard_page))
+        .route("/instructor/dashboard", get(instructor_dashboard_page))
         // Merge protected routes
-        .merge(instructor_routes)
-        .merge(authenticated_routes)
+        .merge(instructor_api_routes)
+        .merge(authenticated_api_routes)
         .nest_service("/static", ServeDir::new("static"))
         .with_state(state);
 
@@ -979,12 +987,10 @@ async fn get_user_progress(
 // Dashboard page (HTML)
 async fn dashboard_page(
     State(state): State<AppState>,
-    Extension(claims): Extension<Claims>,
 ) -> impl IntoResponse {
     let mut context = tera::Context::new();
     context.insert("title", "My Dashboard - Rust Learning Platform");
     context.insert("page", "dashboard");
-    context.insert("user", &claims);
 
     match state.templates.render("dashboard.html", &context) {
         Ok(html) => Html(html).into_response(),
@@ -993,6 +999,246 @@ async fn dashboard_page(
             (
                 axum::http::StatusCode::INTERNAL_SERVER_ERROR,
                 format!("Template error: {}", e),
+            )
+                .into_response()
+        }
+    }
+}
+
+// ========== Instructor Dashboard Handlers ==========
+
+// Instructor dashboard page (HTML)
+async fn instructor_dashboard_page(
+    State(state): State<AppState>,
+) -> impl IntoResponse {
+    let mut context = tera::Context::new();
+    context.insert("title", "Instructor Dashboard - Rust Learning Platform");
+    context.insert("page", "instructor_dashboard");
+
+    match state.templates.render("instructor_dashboard.html", &context) {
+        Ok(html) => Html(html).into_response(),
+        Err(e) => {
+            tracing::error!("Template error: {}", e);
+            (
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                format!("Template error: {}", e),
+            )
+                .into_response()
+        }
+    }
+}
+
+// Get all students with their progress summary
+async fn get_all_students_progress(
+    State(state): State<AppState>,
+    Extension(_claims): Extension<Claims>,
+) -> impl IntoResponse {
+    // Get all students (exclude instructors)
+    let students_result = sqlx::query_as::<_, User>(
+        "SELECT * FROM users WHERE role = 'student' ORDER BY username ASC"
+    )
+    .fetch_all(&state.db)
+    .await;
+
+    match students_result {
+        Ok(students) => {
+            let mut students_with_progress: Vec<StudentWithProgress> = Vec::new();
+
+            // Get total assignments count
+            let total_assignments: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM assignments")
+                .fetch_one(&state.db)
+                .await
+                .unwrap_or(0);
+
+            for student in students {
+                // Get progress for this student
+                let completed: i64 = sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM progress WHERE user_id = ? AND status = 'completed'"
+                )
+                .bind(student.id)
+                .fetch_one(&state.db)
+                .await
+                .unwrap_or(0);
+
+                let in_progress: i64 = sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM progress WHERE user_id = ? AND status = 'in_progress'"
+                )
+                .bind(student.id)
+                .fetch_one(&state.db)
+                .await
+                .unwrap_or(0);
+
+                // Get last activity
+                let last_activity: Option<String> = sqlx::query_scalar(
+                    "SELECT MAX(last_accessed) FROM progress WHERE user_id = ?"
+                )
+                .bind(student.id)
+                .fetch_one(&state.db)
+                .await
+                .ok();
+
+                students_with_progress.push(StudentWithProgress {
+                    user: student.into(),
+                    total_assignments,
+                    completed,
+                    in_progress,
+                    last_activity,
+                });
+            }
+
+            Json(students_with_progress).into_response()
+        }
+        Err(e) => {
+            tracing::error!("Database error: {}", e);
+            (
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error": "Failed to fetch students"})),
+            )
+                .into_response()
+        }
+    }
+}
+
+// Get detailed view of a single student
+async fn get_student_detail(
+    State(state): State<AppState>,
+    Extension(_claims): Extension<Claims>,
+    Path(student_id): Path<i64>,
+) -> impl IntoResponse {
+    // Get student user
+    let student_result = sqlx::query_as::<_, User>("SELECT * FROM users WHERE id = ?")
+        .bind(student_id)
+        .fetch_one(&state.db)
+        .await;
+
+    match student_result {
+        Ok(student) => {
+            // Get all assignments
+            let assignments = sqlx::query_as::<_, Assignment>(
+                "SELECT * FROM assignments ORDER BY chapter ASC, order_index ASC"
+            )
+            .fetch_all(&state.db)
+            .await
+            .unwrap_or_default();
+
+            // Get progress for each assignment
+            let mut progress_with_assignments: Vec<ProgressWithAssignment> = Vec::new();
+            for assignment in assignments {
+                let progress = sqlx::query_as::<_, Progress>(
+                    "SELECT * FROM progress WHERE user_id = ? AND assignment_id = ?"
+                )
+                .bind(student_id)
+                .bind(assignment.id)
+                .fetch_optional(&state.db)
+                .await
+                .ok()
+                .flatten();
+
+                progress_with_assignments.push(ProgressWithAssignment {
+                    assignment,
+                    progress,
+                });
+            }
+
+            // Get all submissions
+            let submissions = sqlx::query_as::<_, Submission>(
+                "SELECT * FROM submissions WHERE user_id = ? ORDER BY submitted_at DESC"
+            )
+            .bind(student_id)
+            .fetch_all(&state.db)
+            .await
+            .unwrap_or_default();
+
+            let detail = StudentDetail {
+                user: student.into(),
+                progress: progress_with_assignments,
+                submissions,
+            };
+
+            Json(detail).into_response()
+        }
+        Err(_) => (
+            axum::http::StatusCode::NOT_FOUND,
+            Json(serde_json::json!({"error": "Student not found"})),
+        )
+            .into_response(),
+    }
+}
+
+// Get overall instructor statistics
+async fn get_instructor_stats(
+    State(state): State<AppState>,
+    Extension(_claims): Extension<Claims>,
+) -> impl IntoResponse {
+    // Total students
+    let total_students: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE role = 'student'")
+        .fetch_one(&state.db)
+        .await
+        .unwrap_or(0);
+
+    // Total assignments
+    let total_assignments: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM assignments")
+        .fetch_one(&state.db)
+        .await
+        .unwrap_or(0);
+
+    // Total submissions
+    let total_submissions: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM submissions")
+        .fetch_one(&state.db)
+        .await
+        .unwrap_or(0);
+
+    // Average completion rate
+    let total_progress_slots = total_students * total_assignments;
+    let completed_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM progress WHERE status = 'completed'")
+        .fetch_one(&state.db)
+        .await
+        .unwrap_or(0);
+
+    let average_completion_rate = if total_progress_slots > 0 {
+        (completed_count as f64 / total_progress_slots as f64) * 100.0
+    } else {
+        0.0
+    };
+
+    // Active students in past week
+    let active_students_week: i64 = sqlx::query_scalar(
+        "SELECT COUNT(DISTINCT user_id) FROM progress
+         WHERE last_accessed >= datetime('now', '-7 days')"
+    )
+    .fetch_one(&state.db)
+    .await
+    .unwrap_or(0);
+
+    let stats = InstructorStats {
+        total_students,
+        total_assignments,
+        total_submissions,
+        average_completion_rate,
+        active_students_week,
+    };
+
+    Json(stats).into_response()
+}
+
+// Get recent submissions across all students
+async fn get_recent_submissions(
+    State(state): State<AppState>,
+    Extension(_claims): Extension<Claims>,
+) -> impl IntoResponse {
+    let submissions = sqlx::query_as::<_, Submission>(
+        "SELECT * FROM submissions ORDER BY submitted_at DESC LIMIT 50"
+    )
+    .fetch_all(&state.db)
+    .await;
+
+    match submissions {
+        Ok(submissions) => Json(submissions).into_response(),
+        Err(e) => {
+            tracing::error!("Database error: {}", e);
+            (
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error": "Failed to fetch submissions"})),
             )
                 .into_response()
         }
