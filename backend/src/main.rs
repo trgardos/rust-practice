@@ -93,6 +93,7 @@ async fn main() {
         .route("/api/auth/login", post(api_login))
         // Public assignment viewing
         .route("/assignments", get(assignments_page))
+        .route("/assignments/:id", get(assignment_detail_page))
         .route("/api/assignments", get(list_assignments))
         .route("/api/assignments/:id", get(get_assignment))
         // Merge instructor-only routes
@@ -724,6 +725,48 @@ async fn assignments_page(State(state): State<AppState>) -> impl IntoResponse {
             (
                 axum::http::StatusCode::INTERNAL_SERVER_ERROR,
                 format!("Template error: {}", e),
+            )
+                .into_response()
+        }
+    }
+}
+
+// Assignment detail page (HTML)
+async fn assignment_detail_page(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> impl IntoResponse {
+    let mut context = tera::Context::new();
+
+    // Fetch the assignment
+    let assignment_result = sqlx::query_as::<_, Assignment>("SELECT * FROM assignments WHERE id = ?")
+        .bind(id)
+        .fetch_one(&state.db)
+        .await;
+
+    match assignment_result {
+        Ok(assignment) => {
+            context.insert("title", &format!("{} - Rust Learning Platform", assignment.title));
+            context.insert("page", "assignment");
+            context.insert("assignment", &assignment);
+
+            match state.templates.render("assignment_detail.html", &context) {
+                Ok(html) => Html(html).into_response(),
+                Err(e) => {
+                    tracing::error!("Template error: {}", e);
+                    (
+                        axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                        format!("Template error: {}", e),
+                    )
+                        .into_response()
+                }
+            }
+        }
+        Err(_) => {
+            // Assignment not found - render 404 page or redirect
+            (
+                axum::http::StatusCode::NOT_FOUND,
+                Html("<h1>Assignment not found</h1><p><a href='/assignments'>Back to assignments</a></p>"),
             )
                 .into_response()
         }

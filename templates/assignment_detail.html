@@ -1,0 +1,215 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="max-w-7xl mx-auto">
+    <!-- Header -->
+    <div class="mb-6">
+        <div class="flex items-center text-sm text-gray-600 mb-2">
+            <a href="/assignments" class="hover:text-orange-600">← Back to Assignments</a>
+            <span class="mx-2">|</span>
+            <span>Chapter {{ assignment.chapter }}</span>
+        </div>
+        <div class="flex items-start justify-between">
+            <div>
+                <h1 class="text-4xl font-bold text-gray-900 mb-2">{{ assignment.title }}</h1>
+                <span class="px-3 py-1 rounded-full text-xs font-semibold
+                    {% if assignment.difficulty == 'beginner' %}bg-green-100 text-green-800
+                    {% elif assignment.difficulty == 'intermediate' %}bg-yellow-100 text-yellow-800
+                    {% else %}bg-red-100 text-red-800{% endif %}">
+                    {{ assignment.difficulty | capitalize }}
+                </span>
+            </div>
+        </div>
+    </div>
+
+    <!-- Two-column layout -->
+    <div class="grid lg:grid-cols-2 gap-6">
+        <!-- Left Column: Instructions & Hints -->
+        <div class="space-y-6">
+            <!-- Description -->
+            <div class="bg-white rounded-lg shadow-md p-6">
+                <h2 class="text-2xl font-bold text-gray-900 mb-4">Instructions</h2>
+                <div class="prose max-w-none text-gray-700">
+                    {{ assignment.description }}
+                </div>
+            </div>
+
+            <!-- Hints (collapsible) -->
+            {% if assignment.hints %}
+            <div class="bg-white rounded-lg shadow-md p-6">
+                <details class="group">
+                    <summary class="text-xl font-bold text-gray-900 cursor-pointer flex items-center justify-between">
+                        <span>💡 Hints</span>
+                        <span class="text-orange-600 group-open:rotate-180 transition-transform">▼</span>
+                    </summary>
+                    <div class="mt-4 text-gray-700 bg-yellow-50 border-l-4 border-yellow-400 p-4 rounded">
+                        {{ assignment.hints }}
+                    </div>
+                </details>
+            </div>
+            {% endif %}
+
+            <!-- Test Cases (if available) -->
+            {% if assignment.test_cases %}
+            <div class="bg-white rounded-lg shadow-md p-6">
+                <h2 class="text-xl font-bold text-gray-900 mb-3">Test Cases</h2>
+                <div class="bg-gray-50 rounded p-4 text-sm text-gray-700 font-mono">
+                    {{ assignment.test_cases }}
+                </div>
+            </div>
+            {% endif %}
+        </div>
+
+        <!-- Right Column: Code Editor & Playground -->
+        <div class="space-y-6">
+            <!-- Code Editor -->
+            <div class="bg-white rounded-lg shadow-md p-6">
+                <div class="flex items-center justify-between mb-4">
+                    <h2 class="text-xl font-bold text-gray-900">Code Editor</h2>
+                    <button id="reset-code" class="text-sm text-gray-600 hover:text-orange-600 transition">
+                        ↺ Reset to Starter Code
+                    </button>
+                </div>
+
+                <!-- Monaco Editor Container -->
+                <div id="editor" class="border border-gray-300 rounded" style="height: 400px;"></div>
+
+                <!-- Action Buttons -->
+                <div class="flex gap-3 mt-4">
+                    <button id="run-playground" class="flex-1 bg-orange-600 text-white px-6 py-3 rounded-lg hover:bg-orange-700 transition font-medium">
+                        ▶ Run in Playground
+                    </button>
+                    <button id="save-code" class="bg-blue-600 text-white px-6 py-3 rounded-lg hover:bg-blue-700 transition font-medium">
+                        💾 Save Progress
+                    </button>
+                </div>
+            </div>
+
+            <!-- Rust Playground Embed (hidden by default, shown after clicking Run) -->
+            <div id="playground-container" class="bg-white rounded-lg shadow-md p-6 hidden">
+                <div class="flex items-center justify-between mb-4">
+                    <h2 class="text-xl font-bold text-gray-900">Rust Playground</h2>
+                    <button id="close-playground" class="text-sm text-gray-600 hover:text-red-600 transition">
+                        ✕ Close
+                    </button>
+                </div>
+                <iframe
+                    id="playground-iframe"
+                    class="w-full border border-gray-300 rounded"
+                    style="height: 500px;"
+                    sandbox="allow-scripts allow-same-origin allow-forms">
+                </iframe>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Monaco Editor from CDN -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.45.0/min/vs/loader.min.js"></script>
+
+<script>
+    // Assignment data from server
+    const assignmentId = {{ assignment.id }};
+    const starterCode = {{ assignment.starter_code | default(value="fn main() {\n    // Your code here\n}") | json_encode() | safe }};
+
+    let editor;
+
+    // Initialize Monaco Editor
+    require.config({ paths: { vs: 'https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.45.0/min/vs' }});
+
+    require(['vs/editor/editor.main'], function() {
+        editor = monaco.editor.create(document.getElementById('editor'), {
+            value: starterCode,
+            language: 'rust',
+            theme: 'vs-dark',
+            minimap: { enabled: false },
+            fontSize: 14,
+            lineNumbers: 'on',
+            roundedSelection: false,
+            scrollBeyondLastLine: false,
+            automaticLayout: true
+        });
+
+        // Load saved code from localStorage if available
+        const savedCode = localStorage.getItem(`assignment_${assignmentId}_code`);
+        if (savedCode) {
+            editor.setValue(savedCode);
+        }
+    });
+
+    // Reset to starter code
+    document.getElementById('reset-code').addEventListener('click', function() {
+        if (confirm('Are you sure you want to reset to the starter code? This will discard your current work.')) {
+            editor.setValue(starterCode);
+            localStorage.removeItem(`assignment_${assignmentId}_code`);
+        }
+    });
+
+    // Save code to localStorage
+    document.getElementById('save-code').addEventListener('click', function() {
+        const code = editor.getValue();
+        localStorage.setItem(`assignment_${assignmentId}_code`, code);
+
+        // Show success message
+        const btn = this;
+        const originalText = btn.innerHTML;
+        btn.innerHTML = '✓ Saved!';
+        btn.classList.remove('bg-blue-600', 'hover:bg-blue-700');
+        btn.classList.add('bg-green-600');
+
+        setTimeout(() => {
+            btn.innerHTML = originalText;
+            btn.classList.remove('bg-green-600');
+            btn.classList.add('bg-blue-600', 'hover:bg-blue-700');
+        }, 2000);
+    });
+
+    // Run in Rust Playground
+    document.getElementById('run-playground').addEventListener('click', function() {
+        const code = editor.getValue();
+
+        // URL encode the code for the playground
+        const playgroundUrl = `https://play.rust-lang.org/?version=stable&mode=debug&edition=2021&code=${encodeURIComponent(code)}`;
+
+        // Show the playground container
+        const container = document.getElementById('playground-container');
+        const iframe = document.getElementById('playground-iframe');
+
+        container.classList.remove('hidden');
+        iframe.src = playgroundUrl;
+
+        // Scroll to playground
+        container.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+
+    // Close playground
+    document.getElementById('close-playground').addEventListener('click', function() {
+        const container = document.getElementById('playground-container');
+        const iframe = document.getElementById('playground-iframe');
+
+        container.classList.add('hidden');
+        iframe.src = '';
+    });
+
+    // Auto-save on code change (debounced)
+    let saveTimeout;
+    if (editor) {
+        editor.onDidChangeModelContent(() => {
+            clearTimeout(saveTimeout);
+            saveTimeout = setTimeout(() => {
+                const code = editor.getValue();
+                localStorage.setItem(`assignment_${assignmentId}_code`, code);
+            }, 1000); // Auto-save after 1 second of inactivity
+        });
+    }
+</script>
+
+<style>
+    .prose {
+        line-height: 1.75;
+    }
+    .prose p {
+        margin-bottom: 1em;
+    }
+</style>
+{% endblock %}
