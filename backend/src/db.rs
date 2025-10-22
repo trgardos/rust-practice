@@ -19,6 +19,7 @@ pub async fn run_migrations(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     let migrations = vec![
         include_str!("../migrations/001_create_users.sql"),
         include_str!("../migrations/002_create_assignments.sql"),
+        include_str!("../migrations/003_create_submissions_progress.sql"),
     ];
 
     for (idx, migration_sql) in migrations.iter().enumerate() {

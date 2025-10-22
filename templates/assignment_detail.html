@@ -75,13 +75,18 @@
                 <div id="editor" class="border border-gray-300 rounded" style="height: 400px;"></div>
 
                 <!-- Action Buttons -->
-                <div class="flex gap-3 mt-4">
-                    <button id="run-playground" class="flex-1 bg-orange-600 text-white px-6 py-3 rounded-lg hover:bg-orange-700 transition font-medium">
+                <div class="space-y-3 mt-4">
+                    <button id="run-playground" class="w-full bg-orange-600 text-white px-6 py-3 rounded-lg hover:bg-orange-700 transition font-medium">
                         ▶ Run in Playground
                     </button>
-                    <button id="save-code" class="bg-blue-600 text-white px-6 py-3 rounded-lg hover:bg-blue-700 transition font-medium">
-                        💾 Save Progress
-                    </button>
+                    <div class="flex gap-3">
+                        <button id="save-code" class="flex-1 bg-blue-600 text-white px-4 py-3 rounded-lg hover:bg-blue-700 transition font-medium">
+                            💾 Save Progress
+                        </button>
+                        <button id="mark-complete" class="flex-1 bg-green-600 text-white px-4 py-3 rounded-lg hover:bg-green-700 transition font-medium">
+                            ✓ Mark Complete
+                        </button>
+                    </div>
                 </div>
             </div>
 
@@ -145,23 +150,112 @@
         }
     });
 
-    // Save code to localStorage
-    document.getElementById('save-code').addEventListener('click', function() {
+    // Save code (to localStorage AND backend if authenticated)
+    document.getElementById('save-code').addEventListener('click', async function() {
         const code = editor.getValue();
         localStorage.setItem(`assignment_${assignmentId}_code`, code);
 
-        // Show success message
         const btn = this;
         const originalText = btn.innerHTML;
-        btn.innerHTML = '✓ Saved!';
-        btn.classList.remove('bg-blue-600', 'hover:bg-blue-700');
-        btn.classList.add('bg-green-600');
+
+        // Try to save to backend if user is authenticated
+        const token = localStorage.getItem('auth_token');
+        if (token) {
+            try {
+                btn.innerHTML = '⏳ Saving...';
+                btn.disabled = true;
+
+                const response = await fetch(`/api/assignments/${assignmentId}/submit`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Authorization': `Bearer ${token}`
+                    },
+                    body: JSON.stringify({
+                        code: code,
+                        status: 'attempted'
+                    })
+                });
+
+                if (response.ok) {
+                    btn.innerHTML = '✓ Saved!';
+                    btn.classList.remove('bg-blue-600', 'hover:bg-blue-700');
+                    btn.classList.add('bg-green-600');
+                } else {
+                    btn.innerHTML = '⚠ Saved Locally';
+                }
+            } catch (error) {
+                console.error('Failed to save to backend:', error);
+                btn.innerHTML = '⚠ Saved Locally';
+            }
+        } else {
+            // Not authenticated, only save locally
+            btn.innerHTML = '✓ Saved Locally';
+            btn.classList.remove('bg-blue-600', 'hover:bg-blue-700');
+            btn.classList.add('bg-green-600');
+        }
 
         setTimeout(() => {
             btn.innerHTML = originalText;
             btn.classList.remove('bg-green-600');
             btn.classList.add('bg-blue-600', 'hover:bg-blue-700');
+            btn.disabled = false;
         }, 2000);
+    });
+
+    // Mark assignment as complete
+    document.getElementById('mark-complete').addEventListener('click', async function() {
+        const token = localStorage.getItem('auth_token');
+        if (!token) {
+            alert('Please log in to mark assignments as complete');
+            window.location.href = '/login';
+            return;
+        }
+
+        if (!confirm('Mark this assignment as complete?')) {
+            return;
+        }
+
+        const code = editor.getValue();
+        const btn = this;
+        const originalText = btn.innerHTML;
+
+        try {
+            btn.innerHTML = '⏳ Submitting...';
+            btn.disabled = true;
+
+            // Submit the code with "completed" status
+            const response = await fetch(`/api/assignments/${assignmentId}/submit`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${token}`
+                },
+                body: JSON.stringify({
+                    code: code,
+                    status: 'completed'
+                })
+            });
+
+            if (response.ok) {
+                btn.innerHTML = '✓ Completed!';
+                btn.classList.remove('bg-green-600', 'hover:bg-green-700');
+                btn.classList.add('bg-gray-400');
+
+                setTimeout(() => {
+                    window.location.href = '/dashboard';
+                }, 1500);
+            } else {
+                alert('Failed to mark as complete. Please try again.');
+                btn.innerHTML = originalText;
+                btn.disabled = false;
+            }
+        } catch (error) {
+            console.error('Failed to mark complete:', error);
+            alert('Failed to mark as complete. Please try again.');
+            btn.innerHTML = originalText;
+            btn.disabled = false;
+        }
     });
 
     // Run in Rust Playground

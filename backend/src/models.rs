@@ -103,3 +103,44 @@ pub struct UpdateAssignmentRequest {
     pub hints: Option<String>,
     pub order_index: Option<i64>,
 }
+
+// Submission models
+#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
+pub struct Submission {
+    pub id: i64,
+    pub user_id: i64,
+    pub assignment_id: i64,
+    pub code: String,
+    pub status: String,
+    pub output: Option<String>,
+    pub submitted_at: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateSubmissionRequest {
+    pub code: String,
+    pub status: Option<String>,
+    pub output: Option<String>,
+}
+
+// Progress models
+#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
+pub struct Progress {
+    pub user_id: i64,
+    pub assignment_id: i64,
+    pub status: String,
+    pub last_accessed: String,
+    pub completed_at: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateProgressRequest {
+    pub status: String,
+}
+
+// Progress with assignment info for dashboard
+#[derive(Debug, Clone, Serialize)]
+pub struct ProgressWithAssignment {
+    pub assignment: Assignment,
+    pub progress: Option<Progress>,
+}

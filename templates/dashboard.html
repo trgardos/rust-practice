@@ -1,0 +1,168 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="max-w-7xl mx-auto">
+    <div class="mb-8">
+        <h1 class="text-4xl font-bold text-gray-900 mb-2">My Dashboard</h1>
+        <p class="text-gray-600">Track your progress across all assignments</p>
+    </div>
+
+    <!-- Progress Overview (loaded via JavaScript) -->
+    <div id="progress-overview" class="grid md:grid-cols-4 gap-4 mb-8">
+        <!-- Stats cards will be populated by JS -->
+    </div>
+
+    <!-- Progress by Chapter -->
+    <div id="progress-by-chapter">
+        <h2 class="text-2xl font-bold text-gray-900 mb-4">Your Progress</h2>
+        <div id="assignments-list" class="space-y-6">
+            <!-- Loading spinner -->
+            <div class="text-center py-12">
+                <div class="inline-block animate-spin rounded-full h-12 w-12 border-b-2 border-orange-600"></div>
+                <p class="text-gray-600 mt-4">Loading your progress...</p>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    // Fetch user progress from API
+    async function loadProgress() {
+        try {
+            const token = localStorage.getItem('auth_token');
+            if (!token) {
+                window.location.href = '/login';
+                return;
+            }
+
+            const response = await fetch('/api/progress', {
+                headers: {
+                    'Authorization': `Bearer ${token}`
+                }
+            });
+
+            if (!response.ok) {
+                if (response.status === 401) {
+                    localStorage.removeItem('auth_token');
+                    window.location.href = '/login';
+                    return;
+                }
+                throw new Error('Failed to load progress');
+            }
+
+            const data = await response.json();
+            displayProgress(data);
+        } catch (error) {
+            console.error('Error loading progress:', error);
+            document.getElementById('assignments-list').innerHTML = `
+                <div class="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded">
+                    Failed to load progress. Please try again later.
+                </div>
+            `;
+        }
+    }
+
+    function displayProgress(progressData) {
+        // Calculate stats
+        const total = progressData.length;
+        const completed = progressData.filter(p => p.progress && p.progress.status === 'completed').length;
+        const inProgress = progressData.filter(p => p.progress && p.progress.status === 'in_progress').length;
+        const notStarted = total - completed - inProgress;
+
+        // Display stats
+        document.getElementById('progress-overview').innerHTML = `
+            <div class="bg-white rounded-lg shadow-md p-6">
+                <div class="text-3xl font-bold text-gray-900">${total}</div>
+                <div class="text-gray-600 text-sm">Total Assignments</div>
+            </div>
+            <div class="bg-green-100 rounded-lg shadow-md p-6">
+                <div class="text-3xl font-bold text-green-800">${completed}</div>
+                <div class="text-green-700 text-sm">Completed</div>
+            </div>
+            <div class="bg-yellow-100 rounded-lg shadow-md p-6">
+                <div class="text-3xl font-bold text-yellow-800">${inProgress}</div>
+                <div class="text-yellow-700 text-sm">In Progress</div>
+            </div>
+            <div class="bg-gray-100 rounded-lg shadow-md p-6">
+                <div class="text-3xl font-bold text-gray-800">${notStarted}</div>
+                <div class="text-gray-600 text-sm">Not Started</div>
+            </div>
+        `;
+
+        // Group by chapter
+        const byChapter = {};
+        progressData.forEach(item => {
+            const chapter = item.assignment.chapter;
+            if (!byChapter[chapter]) {
+                byChapter[chapter] = [];
+            }
+            byChapter[chapter].push(item);
+        });
+
+        // Display assignments by chapter
+        let html = '';
+        Object.keys(byChapter).sort((a, b) => Number(a) - Number(b)).forEach(chapter => {
+            html += `
+                <div class="mb-6">
+                    <h3 class="text-xl font-bold text-gray-900 mb-3 flex items-center">
+                        <span class="bg-orange-600 text-white w-8 h-8 rounded-full flex items-center justify-center mr-2 text-sm">
+                            ${chapter}
+                        </span>
+                        Chapter ${chapter}
+                    </h3>
+                    <div class="grid md:grid-cols-2 gap-4">
+            `;
+
+            byChapter[chapter].forEach(item => {
+                const assignment = item.assignment;
+                const progress = item.progress;
+                const status = progress ? progress.status : 'not_started';
+
+                let statusBadge = '';
+                let statusColor = '';
+                if (status === 'completed') {
+                    statusBadge = '✓ Completed';
+                    statusColor = 'bg-green-100 text-green-800';
+                } else if (status === 'in_progress') {
+                    statusBadge = '⏳ In Progress';
+                    statusColor = 'bg-yellow-100 text-yellow-800';
+                } else {
+                    statusBadge = '○ Not Started';
+                    statusColor = 'bg-gray-100 text-gray-800';
+                }
+
+                html += `
+                    <div class="bg-white rounded-lg shadow-md p-5 hover:shadow-lg transition">
+                        <div class="flex items-start justify-between mb-3">
+                            <h4 class="text-lg font-bold text-gray-900">${assignment.title}</h4>
+                            <span class="px-2 py-1 rounded text-xs font-semibold ${statusColor}">
+                                ${statusBadge}
+                            </span>
+                        </div>
+                        <p class="text-gray-600 text-sm mb-3">${assignment.description.substring(0, 100)}...</p>
+                        <div class="flex items-center justify-between">
+                            <span class="text-xs px-2 py-1 rounded bg-gray-100 text-gray-700">
+                                ${assignment.difficulty}
+                            </span>
+                            <a href="/assignments/${assignment.id}"
+                               class="text-orange-600 hover:text-orange-700 font-medium text-sm">
+                                ${status === 'completed' ? 'Review' : 'Start'} →
+                            </a>
+                        </div>
+                    </div>
+                `;
+            });
+
+            html += `
+                    </div>
+                </div>
+            `;
+        });
+
+        document.getElementById('assignments-list').innerHTML = html;
+    }
+
+    // Load progress on page load
+    loadProgress();
+</script>
+{% endblock %}

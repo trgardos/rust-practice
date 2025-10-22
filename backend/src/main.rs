@@ -18,8 +18,9 @@ use tower_http::services::ServeDir;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 use models::{
-    Assignment, AuthResponse, Claims, CreateAssignmentRequest, LoginRequest, RegisterRequest,
-    UpdateAssignmentRequest,
+    Assignment, AuthResponse, Claims, CreateAssignmentRequest, CreateSubmissionRequest,
+    LoginRequest, Progress, ProgressWithAssignment, RegisterRequest, Submission,
+    UpdateAssignmentRequest, UpdateProgressRequest,
 };
 
 // Application state
@@ -84,6 +85,17 @@ async fn main() {
             middleware::auth_middleware,
         ));
 
+    // Protected routes for authenticated users (students and instructors)
+    let authenticated_routes = Router::new()
+        .route("/api/assignments/:id/submit", post(submit_assignment))
+        .route("/api/assignments/:id/progress", put(update_assignment_progress))
+        .route("/api/progress", get(get_user_progress))
+        .route("/dashboard", get(dashboard_page))
+        .layer(axum_middleware::from_fn_with_state(
+            state.clone(),
+            middleware::auth_middleware,
+        ));
+
     let app = Router::new()
         .route("/", get(index))
         .route("/health", get(health_check))
@@ -96,8 +108,9 @@ async fn main() {
         .route("/assignments/:id", get(assignment_detail_page))
         .route("/api/assignments", get(list_assignments))
         .route("/api/assignments/:id", get(get_assignment))
-        // Merge instructor-only routes
+        // Merge protected routes
         .merge(instructor_routes)
+        .merge(authenticated_routes)
         .nest_service("/static", ServeDir::new("static"))
         .with_state(state);
 
@@ -767,6 +780,219 @@ async fn assignment_detail_page(
             (
                 axum::http::StatusCode::NOT_FOUND,
                 Html("<h1>Assignment not found</h1><p><a href='/assignments'>Back to assignments</a></p>"),
+            )
+                .into_response()
+        }
+    }
+}
+
+// ========== Submission & Progress Handlers ==========
+
+// Submit code for an assignment
+async fn submit_assignment(
+    State(state): State<AppState>,
+    Extension(claims): Extension<Claims>,
+    Path(assignment_id): Path<i64>,
+    Json(req): Json<CreateSubmissionRequest>,
+) -> impl IntoResponse {
+    let user_id: i64 = claims.sub.parse().unwrap_or(0);
+
+    // Check if assignment exists
+    let assignment_exists = sqlx::query("SELECT id FROM assignments WHERE id = ?")
+        .bind(assignment_id)
+        .fetch_optional(&state.db)
+        .await;
+
+    if assignment_exists.is_err() || assignment_exists.unwrap().is_none() {
+        return (
+            axum::http::StatusCode::NOT_FOUND,
+            Json(serde_json::json!({"error": "Assignment not found"})),
+        )
+            .into_response();
+    }
+
+    let status = req.status.unwrap_or_else(|| "attempted".to_string());
+
+    // Insert submission
+    let result = sqlx::query(
+        "INSERT INTO submissions (user_id, assignment_id, code, status, output)
+         VALUES (?, ?, ?, ?, ?)"
+    )
+    .bind(user_id)
+    .bind(assignment_id)
+    .bind(&req.code)
+    .bind(&status)
+    .bind(&req.output)
+    .execute(&state.db)
+    .await;
+
+    match result {
+        Ok(result) => {
+            let submission_id = result.last_insert_rowid();
+
+            // Update or create progress record
+            let progress_status = if status == "completed" { "completed" } else { "in_progress" };
+
+            let _ = sqlx::query(
+                "INSERT INTO progress (user_id, assignment_id, status, last_accessed, completed_at)
+                 VALUES (?, ?, ?, CURRENT_TIMESTAMP, CASE WHEN ? = 'completed' THEN CURRENT_TIMESTAMP ELSE NULL END)
+                 ON CONFLICT(user_id, assignment_id) DO UPDATE SET
+                    status = excluded.status,
+                    last_accessed = CURRENT_TIMESTAMP,
+                    completed_at = CASE WHEN excluded.status = 'completed' THEN CURRENT_TIMESTAMP ELSE completed_at END"
+            )
+            .bind(user_id)
+            .bind(assignment_id)
+            .bind(progress_status)
+            .bind(progress_status)
+            .execute(&state.db)
+            .await;
+
+            tracing::info!("Submission {} created for user {} on assignment {}", submission_id, user_id, assignment_id);
+
+            // Fetch the created submission
+            let submission = sqlx::query_as::<_, Submission>("SELECT * FROM submissions WHERE id = ?")
+                .bind(submission_id)
+                .fetch_one(&state.db)
+                .await
+                .unwrap();
+
+            (axum::http::StatusCode::CREATED, Json(submission)).into_response()
+        }
+        Err(e) => {
+            tracing::error!("Database error: {}", e);
+            (
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error": "Failed to create submission"})),
+            )
+                .into_response()
+        }
+    }
+}
+
+// Update progress for an assignment
+async fn update_assignment_progress(
+    State(state): State<AppState>,
+    Extension(claims): Extension<Claims>,
+    Path(assignment_id): Path<i64>,
+    Json(req): Json<UpdateProgressRequest>,
+) -> impl IntoResponse {
+    let user_id: i64 = claims.sub.parse().unwrap_or(0);
+
+    // Validate status
+    if !["not_started", "in_progress", "completed"].contains(&req.status.as_str()) {
+        return (
+            axum::http::StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({"error": "Invalid status"})),
+        )
+            .into_response();
+    }
+
+    // Update or insert progress
+    let result = sqlx::query(
+        "INSERT INTO progress (user_id, assignment_id, status, last_accessed, completed_at)
+         VALUES (?, ?, ?, CURRENT_TIMESTAMP, CASE WHEN ? = 'completed' THEN CURRENT_TIMESTAMP ELSE NULL END)
+         ON CONFLICT(user_id, assignment_id) DO UPDATE SET
+            status = excluded.status,
+            last_accessed = CURRENT_TIMESTAMP,
+            completed_at = CASE WHEN excluded.status = 'completed' THEN CURRENT_TIMESTAMP ELSE completed_at END"
+    )
+    .bind(user_id)
+    .bind(assignment_id)
+    .bind(&req.status)
+    .bind(&req.status)
+    .execute(&state.db)
+    .await;
+
+    match result {
+        Ok(_) => {
+            let progress = sqlx::query_as::<_, Progress>(
+                "SELECT * FROM progress WHERE user_id = ? AND assignment_id = ?"
+            )
+            .bind(user_id)
+            .bind(assignment_id)
+            .fetch_one(&state.db)
+            .await
+            .unwrap();
+
+            Json(progress).into_response()
+        }
+        Err(e) => {
+            tracing::error!("Database error: {}", e);
+            (
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error": "Failed to update progress"})),
+            )
+                .into_response()
+        }
+    }
+}
+
+// Get user's progress for all assignments
+async fn get_user_progress(
+    State(state): State<AppState>,
+    Extension(claims): Extension<Claims>,
+) -> impl IntoResponse {
+    let user_id: i64 = claims.sub.parse().unwrap_or(0);
+
+    // Fetch all assignments with progress
+    let assignments_result = sqlx::query_as::<_, Assignment>(
+        "SELECT * FROM assignments ORDER BY chapter ASC, order_index ASC"
+    )
+    .fetch_all(&state.db)
+    .await;
+
+    match assignments_result {
+        Ok(assignments) => {
+            let mut progress_with_assignments: Vec<ProgressWithAssignment> = Vec::new();
+
+            for assignment in assignments {
+                let progress = sqlx::query_as::<_, Progress>(
+                    "SELECT * FROM progress WHERE user_id = ? AND assignment_id = ?"
+                )
+                .bind(user_id)
+                .bind(assignment.id)
+                .fetch_optional(&state.db)
+                .await
+                .ok()
+                .flatten();
+
+                progress_with_assignments.push(ProgressWithAssignment {
+                    assignment,
+                    progress,
+                });
+            }
+
+            Json(progress_with_assignments).into_response()
+        }
+        Err(e) => {
+            tracing::error!("Database error: {}", e);
+            (
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error": "Failed to fetch progress"})),
+            )
+                .into_response()
+        }
+    }
+}
+
+// Dashboard page (HTML)
+async fn dashboard_page(
+    State(state): State<AppState>,
+    Extension(claims): Extension<Claims>,
+) -> impl IntoResponse {
+    let mut context = tera::Context::new();
+    context.insert("title", "My Dashboard - Rust Learning Platform");
+    context.insert("page", "dashboard");
+    context.insert("user", &claims);
+
+    match state.templates.render("dashboard.html", &context) {
+        Ok(html) => Html(html).into_response(),
+        Err(e) => {
+            tracing::error!("Template error: {}", e);
+            (
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                format!("Template error: {}", e),
             )
                 .into_response()
         }
