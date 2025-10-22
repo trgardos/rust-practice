@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+
+{% block content %}
+<!-- Hero section -->
+<div class="text-center py-12">
+    <h1 class="text-5xl font-bold text-gray-900 mb-4">
+        Welcome to Rust Learning Platform
+    </h1>
+    <p class="text-xl text-gray-600 mb-8">
+        Master Rust programming with interactive coding challenges
+    </p>
+    <div class="flex gap-4 justify-center">
+        <a href="/register" class="bg-orange-600 text-white px-8 py-3 rounded-lg text-lg font-semibold hover:bg-orange-700 transition shadow-lg">
+            Get Started
+        </a>
+        <a href="/assignments" class="bg-gray-200 text-gray-800 px-8 py-3 rounded-lg text-lg font-semibold hover:bg-gray-300 transition">
+            View Challenges
+        </a>
+    </div>
+</div>
+
+<!-- Features section -->
+<div class="grid md:grid-cols-3 gap-8 mt-16">
+    <div class="bg-white p-6 rounded-lg shadow-md">
+        <div class="text-4xl mb-4">📝</div>
+        <h3 class="text-xl font-bold mb-2">Interactive Challenges</h3>
+        <p class="text-gray-600">
+            Write and test Rust code directly in your browser with instant feedback from the Rust Playground.
+        </p>
+    </div>
+
+    <div class="bg-white p-6 rounded-lg shadow-md">
+        <div class="text-4xl mb-4">📚</div>
+        <h3 class="text-xl font-bold mb-2">Structured Learning</h3>
+        <p class="text-gray-600">
+            Progress through assignments aligned with The Rust Programming Language Book, from basics to advanced topics.
+        </p>
+    </div>
+
+    <div class="bg-white p-6 rounded-lg shadow-md">
+        <div class="text-4xl mb-4">📊</div>
+        <h3 class="text-xl font-bold mb-2">Track Progress</h3>
+        <p class="text-gray-600">
+            Save your work and monitor your learning journey. Pick up right where you left off.
+        </p>
+    </div>
+</div>
+
+<!-- Learning path section -->
+<div class="mt-16 bg-white rounded-lg shadow-md p-8">
+    <h2 class="text-3xl font-bold text-gray-900 mb-6 text-center">Your Learning Path</h2>
+    <div class="space-y-4">
+        <div class="flex items-start gap-4">
+            <div class="bg-orange-100 text-orange-600 w-8 h-8 rounded-full flex items-center justify-center font-bold flex-shrink-0">1</div>
+            <div>
+                <h4 class="font-bold text-lg">Basics & Syntax</h4>
+                <p class="text-gray-600">Variables, functions, control flow, and basic types</p>
+            </div>
+        </div>
+        <div class="flex items-start gap-4">
+            <div class="bg-orange-100 text-orange-600 w-8 h-8 rounded-full flex items-center justify-center font-bold flex-shrink-0">2</div>
+            <div>
+                <h4 class="font-bold text-lg">Ownership & Borrowing</h4>
+                <p class="text-gray-600">Master Rust's unique memory management system</p>
+            </div>
+        </div>
+        <div class="flex items-start gap-4">
+            <div class="bg-orange-100 text-orange-600 w-8 h-8 rounded-full flex items-center justify-center font-bold flex-shrink-0">3</div>
+            <div>
+                <h4 class="font-bold text-lg">Structs & Enums</h4>
+                <p class="text-gray-600">Build complex data structures and use pattern matching</p>
+            </div>
+        </div>
+        <div class="flex items-start gap-4">
+            <div class="bg-orange-100 text-orange-600 w-8 h-8 rounded-full flex items-center justify-center font-bold flex-shrink-0">4</div>
+            <div>
+                <h4 class="font-bold text-lg">Collections & Advanced Topics</h4>
+                <p class="text-gray-600">Vectors, hash maps, generics, traits, and more</p>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Stats section (placeholder for now) -->
+<div class="mt-16 grid md:grid-cols-3 gap-6">
+    <div class="bg-gradient-to-br from-orange-500 to-orange-600 text-white p-6 rounded-lg shadow-lg">
+        <div class="text-3xl font-bold mb-2">30+</div>
+        <div class="text-orange-100">Coding Challenges</div>
+    </div>
+    <div class="bg-gradient-to-br from-blue-500 to-blue-600 text-white p-6 rounded-lg shadow-lg">
+        <div class="text-3xl font-bold mb-2">10-20</div>
+        <div class="text-blue-100">Lines per Challenge</div>
+    </div>
+    <div class="bg-gradient-to-br from-green-500 to-green-600 text-white p-6 rounded-lg shadow-lg">
+        <div class="text-3xl font-bold mb-2">100%</div>
+        <div class="text-green-100">Browser-Based</div>
+    </div>
+</div>
+{% endblock %}
