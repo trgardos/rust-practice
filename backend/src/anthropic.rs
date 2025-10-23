@@ -52,8 +52,10 @@ struct ContentBlock {
 pub struct GeneratedAssignment {
     pub title: String,
     pub description: String,
-    pub chapter: i64,
-    pub difficulty: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chapter: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub difficulty: Option<String>,
     pub starter_code: Option<String>,
     pub solution_template: Option<String>,
     pub test_cases: Option<String>,
@@ -220,9 +222,9 @@ Return the assignment as a JSON object following the format in the system prompt
         let mut assignment: GeneratedAssignment = serde_json::from_str(json_text)
             .map_err(|e| format!("Failed to parse JSON response: {}. Response: {}", e, json_text))?;
 
-        // Ensure chapter and difficulty match request
-        assignment.chapter = chapter;
-        assignment.difficulty = difficulty.to_string();
+        // Ensure chapter and difficulty match request (override AI response if present)
+        assignment.chapter = Some(chapter);
+        assignment.difficulty = Some(difficulty.to_string());
 
         Ok(assignment)
     }
@@ -252,6 +254,7 @@ mod tests {
         assert!(result.is_ok());
         let assignment = result.unwrap();
         assert_eq!(assignment.title, "Test Assignment");
-        assert_eq!(assignment.chapter, 3);
+        assert_eq!(assignment.chapter, Some(3));
+        assert_eq!(assignment.difficulty, Some("beginner".to_string()));
     }
 }
