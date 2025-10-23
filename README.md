@@ -28,9 +28,11 @@ A web-based platform for teaching Rust programming to undergraduate data science
 
 ```bash
 # Build and run
+cd backend
 cargo run
 
 # Or with hot reload
+cd backend
 cargo watch -x run
 ```
 
