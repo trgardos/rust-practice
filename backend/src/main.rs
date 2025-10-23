@@ -1,3 +1,4 @@
+mod anthropic;
 mod auth;
 mod db;
 mod middleware;
@@ -19,8 +20,8 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 use models::{
     Assignment, AuthResponse, Claims, CreateAssignmentRequest, CreateSubmissionRequest,
-    InstructorStats, LoginRequest, Progress, ProgressWithAssignment, RegisterRequest,
-    StudentDetail, StudentWithProgress, Submission, UpdateAssignmentRequest,
+    GenerateAssignmentRequest, InstructorStats, LoginRequest, Progress, ProgressWithAssignment,
+    RegisterRequest, StudentDetail, StudentWithProgress, Submission, UpdateAssignmentRequest,
     UpdateProgressRequest, User,
 };
 
@@ -29,10 +30,16 @@ use models::{
 struct AppState {
     templates: Arc<Tera>,
     db: SqlitePool,
+    anthropic_client: Option<Arc<anthropic::AnthropicClient>>,
 }
 
 #[tokio::main]
 async fn main() {
+    // Load environment variables from .env file
+    if let Err(e) = dotenvy::dotenv() {
+        eprintln!("Warning: Failed to load .env file: {}. Continuing without it.", e);
+    }
+
     // Initialize tracing
     tracing_subscriber::registry()
         .with(
@@ -43,7 +50,7 @@ async fn main() {
         .init();
 
     // Load templates
-    let templates = match Tera::new("templates/**/*.html") {
+    let templates = match Tera::new("../templates/**/*.html") {
         Ok(t) => Arc::new(t),
         Err(e) => {
             eprintln!("Template parsing error: {}", e);
@@ -69,8 +76,24 @@ async fn main() {
         std::process::exit(1);
     }
 
+    // Initialize Anthropic API client (optional - continues without it if not configured)
+    let anthropic_client = match anthropic::AnthropicClient::new() {
+        Ok(client) => {
+            tracing::info!("Anthropic API client initialized successfully");
+            Some(Arc::new(client))
+        }
+        Err(e) => {
+            tracing::warn!("Anthropic API client not available: {}. AI generation features will be disabled.", e);
+            None
+        }
+    };
+
     // Create application state
-    let state = AppState { templates, db };
+    let state = AppState {
+        templates,
+        db,
+        anthropic_client,
+    };
 
     // Build router
     // Protected routes for instructors only (API endpoints)
@@ -82,6 +105,8 @@ async fn main() {
         .route("/api/instructor/students/:id", get(get_student_detail))
         .route("/api/instructor/stats", get(get_instructor_stats))
         .route("/api/instructor/submissions", get(get_recent_submissions))
+        // AI-powered assignment generation
+        .route("/api/instructor/generate-assignment", post(generate_assignment))
         .layer(axum_middleware::from_fn_with_state(
             state.clone(),
             middleware::instructor_only,
@@ -116,10 +141,11 @@ async fn main() {
         // Dashboard HTML pages (public, but JS checks auth)
         .route("/dashboard", get(dashboard_page))
         .route("/instructor/dashboard", get(instructor_dashboard_page))
+        .route("/instructor/generate", get(generate_assignment_page))
         // Merge protected routes
         .merge(instructor_api_routes)
         .merge(authenticated_api_routes)
-        .nest_service("/static", ServeDir::new("static"))
+        .nest_service("/static", ServeDir::new("../static"))
         .with_state(state);
 
     // Start server
@@ -1239,6 +1265,81 @@ async fn get_recent_submissions(
             (
                 axum::http::StatusCode::INTERNAL_SERVER_ERROR,
                 Json(serde_json::json!({"error": "Failed to fetch submissions"})),
+            )
+                .into_response()
+        }
+    }
+}
+
+// Generate assignment using Anthropic API
+async fn generate_assignment(
+    State(state): State<AppState>,
+    Extension(_claims): Extension<Claims>,
+    Json(req): Json<models::GenerateAssignmentRequest>,
+) -> impl IntoResponse {
+    // Check if Anthropic client is available
+    let client = match &state.anthropic_client {
+        Some(client) => client,
+        None => {
+            return (
+                axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                Json(serde_json::json!({
+                    "error": "AI generation is not available. ANTHROPIC_API_KEY not configured."
+                })),
+            )
+                .into_response();
+        }
+    };
+
+    // Validate difficulty
+    let difficulty = req.difficulty.to_lowercase();
+    if !["beginner", "intermediate", "advanced"].contains(&difficulty.as_str()) {
+        return (
+            axum::http::StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({"error": "Invalid difficulty. Must be beginner, intermediate, or advanced"})),
+        )
+            .into_response();
+    }
+
+    tracing::info!(
+        "Generating assignment: chapter={}, difficulty={}, topic={}",
+        req.chapter,
+        difficulty,
+        req.topic
+    );
+
+    // Call Anthropic API
+    match client.generate_assignment(req.chapter, &difficulty, &req.topic).await {
+        Ok(assignment) => {
+            tracing::info!("Successfully generated assignment: {}", assignment.title);
+            Json(assignment).into_response()
+        }
+        Err(e) => {
+            tracing::error!("Failed to generate assignment: {}", e);
+            (
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error": format!("Failed to generate assignment: {}", e)})),
+            )
+                .into_response()
+        }
+    }
+}
+
+// Generate assignment page (HTML)
+async fn generate_assignment_page(
+    State(state): State<AppState>,
+) -> impl IntoResponse {
+    let mut context = tera::Context::new();
+    context.insert("title", "Generate Assignment - Rust Learning Platform");
+    context.insert("page", "generate_assignment");
+
+    match state.templates.render("generate_assignment.html", &context) {
+        Ok(html) => Html(html).into_response(),
+        Err(e) => {
+            tracing::error!("Template error: {}", e);
+            (
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                format!("Template error: {}", e),
             )
                 .into_response()
         }

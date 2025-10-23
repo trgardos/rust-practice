@@ -1,0 +1,310 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="max-w-7xl mx-auto">
+    <div class="mb-8">
+        <h1 class="text-4xl font-bold text-gray-900 mb-2">🤖 AI Assignment Generator</h1>
+        <p class="text-gray-600">Generate coding assignments using Claude AI</p>
+    </div>
+
+    <div class="grid lg:grid-cols-2 gap-6">
+        <!-- Left Column: Generation Form -->
+        <div class="bg-white rounded-lg shadow-md p-6">
+            <h2 class="text-2xl font-bold text-gray-900 mb-4">Generate New Assignment</h2>
+
+            <form id="generate-form" class="space-y-4">
+                <!-- Chapter -->
+                <div>
+                    <label for="chapter" class="block text-sm font-medium text-gray-700 mb-1">
+                        Chapter Number
+                    </label>
+                    <input
+                        type="number"
+                        id="chapter"
+                        name="chapter"
+                        required
+                        min="1"
+                        max="20"
+                        class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
+                        placeholder="e.g., 4"
+                    >
+                    <p class="text-xs text-gray-500 mt-1">From The Rust Programming Language Book</p>
+                </div>
+
+                <!-- Difficulty -->
+                <div>
+                    <label for="difficulty" class="block text-sm font-medium text-gray-700 mb-1">
+                        Difficulty Level
+                    </label>
+                    <select
+                        id="difficulty"
+                        name="difficulty"
+                        required
+                        class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
+                    >
+                        <option value="beginner">Beginner</option>
+                        <option value="intermediate" selected>Intermediate</option>
+                        <option value="advanced">Advanced</option>
+                    </select>
+                </div>
+
+                <!-- Topic -->
+                <div>
+                    <label for="topic" class="block text-sm font-medium text-gray-700 mb-1">
+                        Topic / Concept
+                    </label>
+                    <input
+                        type="text"
+                        id="topic"
+                        name="topic"
+                        required
+                        class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
+                        placeholder="e.g., ownership and borrowing, struct methods, pattern matching"
+                    >
+                    <p class="text-xs text-gray-500 mt-1">Specific concept to focus on</p>
+                </div>
+
+                <!-- Generate Button -->
+                <button
+                    type="submit"
+                    id="generate-btn"
+                    class="w-full bg-orange-600 text-white py-3 rounded-lg font-semibold hover:bg-orange-700 transition shadow-lg"
+                >
+                    ✨ Generate Assignment
+                </button>
+            </form>
+
+            <!-- Status Message -->
+            <div id="status-message" class="mt-4 hidden"></div>
+        </div>
+
+        <!-- Right Column: Preview & Edit -->
+        <div class="bg-white rounded-lg shadow-md p-6">
+            <h2 class="text-2xl font-bold text-gray-900 mb-4">Preview & Edit</h2>
+
+            <div id="preview-empty" class="text-center py-12 text-gray-400">
+                <svg class="mx-auto h-16 w-16 mb-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                </svg>
+                <p>Generated assignment will appear here</p>
+            </div>
+
+            <form id="edit-form" class="space-y-4 hidden">
+                <!-- Title -->
+                <div>
+                    <label for="edit-title" class="block text-sm font-medium text-gray-700 mb-1">Title</label>
+                    <input type="text" id="edit-title" class="w-full px-4 py-2 border rounded-lg" required>
+                </div>
+
+                <!-- Description -->
+                <div>
+                    <label for="edit-description" class="block text-sm font-medium text-gray-700 mb-1">Description</label>
+                    <textarea id="edit-description" rows="4" class="w-full px-4 py-2 border rounded-lg" required></textarea>
+                </div>
+
+                <!-- Starter Code -->
+                <div>
+                    <label for="edit-starter-code" class="block text-sm font-medium text-gray-700 mb-1">Starter Code</label>
+                    <textarea id="edit-starter-code" rows="6" class="w-full px-4 py-2 border rounded-lg font-mono text-sm"></textarea>
+                </div>
+
+                <!-- Test Cases -->
+                <div>
+                    <label for="edit-test-cases" class="block text-sm font-medium text-gray-700 mb-1">Test Cases / Expected Output</label>
+                    <textarea id="edit-test-cases" rows="3" class="w-full px-4 py-2 border rounded-lg font-mono text-sm"></textarea>
+                </div>
+
+                <!-- Hints -->
+                <div>
+                    <label for="edit-hints" class="block text-sm font-medium text-gray-700 mb-1">Hints (Optional)</label>
+                    <textarea id="edit-hints" rows="2" class="w-full px-4 py-2 border rounded-lg"></textarea>
+                </div>
+
+                <!-- Hidden fields -->
+                <input type="hidden" id="edit-chapter">
+                <input type="hidden" id="edit-difficulty">
+                <input type="hidden" id="edit-order-index" value="0">
+
+                <!-- Action Buttons -->
+                <div class="flex gap-3">
+                    <button
+                        type="button"
+                        onclick="regenerate()"
+                        class="flex-1 bg-gray-600 text-white py-3 rounded-lg font-semibold hover:bg-gray-700 transition"
+                    >
+                        🔄 Regenerate
+                    </button>
+                    <button
+                        type="submit"
+                        class="flex-1 bg-green-600 text-white py-3 rounded-lg font-semibold hover:bg-green-700 transition"
+                    >
+                        💾 Save Assignment
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<script>
+    // Check authentication
+    (function checkAuth() {
+        const token = localStorage.getItem('auth_token');
+        const userStr = localStorage.getItem('user');
+
+        if (!token || !userStr) {
+            window.location.href = '/login';
+            return;
+        }
+
+        const user = JSON.parse(userStr);
+        if (user.role !== 'instructor') {
+            alert('Access denied. Instructor role required.');
+            window.location.href = '/dashboard';
+        }
+    })();
+
+    let currentGeneration = null;
+
+    // Handle generation form submit
+    document.getElementById('generate-form').addEventListener('submit', async function(e) {
+        e.preventDefault();
+        await generateAssignment();
+    });
+
+    async function generateAssignment() {
+        const chapter = document.getElementById('chapter').value;
+        const difficulty = document.getElementById('difficulty').value;
+        const topic = document.getElementById('topic').value;
+        const btn = document.getElementById('generate-btn');
+        const statusDiv = document.getElementById('status-message');
+
+        // Show loading state
+        btn.disabled = true;
+        btn.innerHTML = '⏳ Generating... (this may take 10-30 seconds)';
+        statusDiv.className = 'mt-4 bg-blue-100 border border-blue-400 text-blue-700 px-4 py-3 rounded';
+        statusDiv.textContent = 'Calling Claude AI... Please wait.';
+        statusDiv.classList.remove('hidden');
+
+        try {
+            const token = localStorage.getItem('auth_token');
+            const response = await fetch('/api/instructor/generate-assignment', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${token}`
+                },
+                body: JSON.stringify({ chapter: parseInt(chapter), difficulty, topic })
+            });
+
+            if (response.ok) {
+                const assignment = await response.json();
+                currentGeneration = assignment;
+                displayPreview(assignment);
+
+                statusDiv.className = 'mt-4 bg-green-100 border border-green-400 text-green-700 px-4 py-3 rounded';
+                statusDiv.textContent = '✓ Assignment generated successfully! Review and edit as needed.';
+            } else {
+                const error = await response.json();
+                throw new Error(error.error || 'Generation failed');
+            }
+        } catch (error) {
+            console.error('Generation error:', error);
+            statusDiv.className = 'mt-4 bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded';
+            statusDiv.textContent = `Error: ${error.message}`;
+        } finally {
+            btn.disabled = false;
+            btn.innerHTML = '✨ Generate Assignment';
+        }
+    }
+
+    function displayPreview(assignment) {
+        document.getElementById('preview-empty').classList.add('hidden');
+        const editForm = document.getElementById('edit-form');
+        editForm.classList.remove('hidden');
+
+        // Populate form fields
+        document.getElementById('edit-title').value = assignment.title;
+        document.getElementById('edit-description').value = assignment.description;
+        document.getElementById('edit-starter-code').value = assignment.starter_code || '';
+        document.getElementById('edit-test-cases').value = assignment.test_cases || '';
+        document.getElementById('edit-hints').value = assignment.hints || '';
+        document.getElementById('edit-chapter').value = assignment.chapter;
+        document.getElementById('edit-difficulty').value = assignment.difficulty;
+    }
+
+    function regenerate() {
+        if (confirm('Regenerate the assignment? The current version will be lost if not saved.')) {
+            generateAssignment();
+        }
+    }
+
+    // Handle save form submit
+    document.getElementById('edit-form').addEventListener('submit', async function(e) {
+        e.preventDefault();
+        await saveAssignment();
+    });
+
+    async function saveAssignment() {
+        const assignment = {
+            title: document.getElementById('edit-title').value,
+            description: document.getElementById('edit-description').value,
+            chapter: parseInt(document.getElementById('edit-chapter').value),
+            difficulty: document.getElementById('edit-difficulty').value,
+            starter_code: document.getElementById('edit-starter-code').value || null,
+            solution_template: null,
+            test_cases: document.getElementById('edit-test-cases').value || null,
+            hints: document.getElementById('edit-hints').value || null,
+            order_index: parseInt(document.getElementById('edit-order-index').value)
+        };
+
+        const statusDiv = document.getElementById('status-message');
+        statusDiv.className = 'mt-4 bg-blue-100 border border-blue-400 text-blue-700 px-4 py-3 rounded';
+        statusDiv.textContent = 'Saving assignment...';
+        statusDiv.classList.remove('hidden');
+
+        try {
+            const token = localStorage.getItem('auth_token');
+            const response = await fetch('/api/assignments', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${token}`
+                },
+                body: JSON.stringify(assignment)
+            });
+
+            if (response.ok) {
+                const saved = await response.json();
+                statusDiv.className = 'mt-4 bg-green-100 border border-green-400 text-green-700 px-4 py-3 rounded';
+                statusDiv.textContent = `✓ Assignment "${saved.title}" saved successfully!`;
+
+                // Reset form after 2 seconds
+                setTimeout(() => {
+                    document.getElementById('generate-form').reset();
+                    document.getElementById('edit-form').classList.add('hidden');
+                    document.getElementById('preview-empty').classList.remove('hidden');
+                    statusDiv.classList.add('hidden');
+                    currentGeneration = null;
+                }, 2000);
+            } else {
+                const error = await response.json();
+                throw new Error(error.error || 'Save failed');
+            }
+        } catch (error) {
+            console.error('Save error:', error);
+            statusDiv.className = 'mt-4 bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded';
+            statusDiv.textContent = `Error: ${error.message}`;
+        }
+    }
+</script>
+
+<style>
+    textarea, input[type="text"], input[type="number"], select {
+        transition: all 0.2s;
+    }
+    textarea:focus, input:focus, select:focus {
+        outline: none;
+    }
+</style>
+{% endblock %}

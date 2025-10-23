@@ -145,6 +145,14 @@ pub struct ProgressWithAssignment {
     pub progress: Option<Progress>,
 }
 
+// AI Generation models
+#[derive(Debug, Deserialize)]
+pub struct GenerateAssignmentRequest {
+    pub chapter: i64,
+    pub difficulty: String,
+    pub topic: String,
+}
+
 // Instructor dashboard models
 #[derive(Debug, Clone, Serialize)]
 pub struct StudentWithProgress {
