@@ -28,9 +28,11 @@ pub struct Message {
 
 #[derive(Debug, Deserialize)]
 struct MessageResponse {
+    #[allow(dead_code)]
     id: String,
     #[allow(dead_code)]
     r#type: String,
+    #[allow(dead_code)]
     role: String,
     content: Vec<ContentBlock>,
     #[allow(dead_code)]
@@ -41,6 +43,7 @@ struct MessageResponse {
 
 #[derive(Debug, Deserialize)]
 struct ContentBlock {
+    #[allow(dead_code)]
     r#type: String,
     text: String,
 }

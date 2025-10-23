@@ -20,7 +20,7 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 use models::{
     Assignment, AuthResponse, Claims, CreateAssignmentRequest, CreateSubmissionRequest,
-    GenerateAssignmentRequest, InstructorStats, LoginRequest, Progress, ProgressWithAssignment,
+    InstructorStats, LoginRequest, Progress, ProgressWithAssignment,
     RegisterRequest, StudentDetail, StudentWithProgress, Submission, UpdateAssignmentRequest,
     UpdateProgressRequest, User,
 };
@@ -149,13 +149,22 @@ async fn main() {
         .with_state(state);
 
     // Start server
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:3000")
-        .await
-        .unwrap();
+    let listener = match tokio::net::TcpListener::bind("127.0.0.1:3000").await {
+        Ok(listener) => listener,
+        Err(e) => {
+            eprintln!("Failed to bind to 127.0.0.1:3000: {}", e);
+            eprintln!("Make sure no other server is running on port 3000.");
+            eprintln!("You can check with: lsof -i :3000");
+            std::process::exit(1);
+        }
+    };
 
     tracing::info!("Server running at http://127.0.0.1:3000");
 
-    axum::serve(listener, app).await.unwrap();
+    if let Err(e) = axum::serve(listener, app).await {
+        eprintln!("Server error: {}", e);
+        std::process::exit(1);
+    }
 }
 
 // Route handlers
